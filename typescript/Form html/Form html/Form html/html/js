@@ -1,0 +1,222 @@
+Form html/js
+
+Here is the CSP-safe pair (form.html and form.js) with zero inline scripts, zero inline styles, and zero build step. Serve both files from the same origin (any static bucket or Node server) with Content-Security-Policy: default-src 'self', and it stays clean enough to drop straight into an open-source repo.
+
+form.html
+
+html
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Commissioning Submission Helper</title>
+</head>
+<body>
+  <main>
+    <h1>HALL-B-ROW-04 — Trade Submission</h1>
+
+    <form id="drop-form">
+      <label>
+        Asset
+        <select id="asset-tag" name="asset_tag" required>
+          <option value="PDU-B2">PDU-B2</option>
+          <option value="CRAC-04">CRAC-04</option>
+        </select>
+      </label>
+
+      <label>
+        Trade
+        <select id="trade" name="submitted_by_trade" required>
+          <option value="electrical">electrical</option>
+          <option value="thermography">thermography</option>
+          <option value="mechanical">mechanical</option>
+        </select>
+      </label>
+
+      <label>
+        Mode
+        <select id="mode" name="mode" required>
+          <option value="sandbox">sandbox</option>
+          <option value="production">production</option>
+        </select>
+      </label>
+
+      <label>
+        Submission ID
+        <input id="submission-id" name="submission_id" placeholder="sub-001" required />
+      </label>
+
+      <label>
+        Supersedes Submission ID (optional retest)
+        <input id="supersedes-id" name="supersedes_submission_id" placeholder="sub-000" />
+      </label>
+
+      <fieldset id="trade-fields"></fieldset>
+
+      <button type="submit">Download submission.json</button>
+    </form>
+
+    <p id="status" role="status"></p>
+  </main>
+
+  <script type="module" src="./form.js"></script>
+</body>
+</html>
+Use code with caution.
+
+form.js
+
+js
+const CONTRACT_VERSION = "1.0.0";
+
+const SLOTS = {
+  "PDU-B2": {
+    electrical: [
+      { test: "insulation_resistance_mohm", kind: "number", label: "Insulation resistance (MΩ)", evidence: "cal_cert" },
+      { test: "breaker_trip_ms", kind: "number", label: "Breaker trip (ms)", evidence: "license_no" },
+    ],
+    thermography: [
+      { test: "thermal_delta_c", kind: "number", label: "Thermal delta (°C)", evidence: "photo" },
+    ],
+  },
+  "CRAC-04": {
+    mechanical: [
+      { test: "supply_air_c", kind: "number", label: "Supply air (°C)", evidence: "cal_cert" },
+      { test: "condensate_leak_pass", kind: "boolean", label: "Condensate leak check passed", evidence: "photo" },
+    ],
+  },
+};
+
+const form = document.getElementById("drop-form");
+const assetSelect = document.getElementById("asset-tag");
+const tradeSelect = document.getElementById("trade");
+const modeSelect = document.getElementById("mode");
+const submissionIdInput = document.getElementById("submission-id");
+const supersedesInput = document.getElementById("supersedes-id");
+const fieldsContainer = document.getElementById("trade-fields");
+const statusEl = document.getElementById("status");
+
+function buildField(slot) {
+  const wrap = document.createElement("div");
+
+  const label = document.createElement("label");
+  label.textContent = slot.label + " ";
+
+  let valueInput;
+  if (slot.kind === "boolean") {
+    valueInput = document.createElement("select");
+    for (const optVal of ["true", "false"]) {
+      const opt = document.createElement("option");
+      opt.value = optVal;
+      opt.textContent = optVal;
+      valueInput.append(opt);
+    }
+  } else {
+    valueInput = document.createElement("input");
+    valueInput.type = "number";
+    valueInput.step = "any";
+    valueInput.required = true;
+  }
+  valueInput.dataset.role = "value";
+  valueInput.dataset.test = slot.test;
+  valueInput.dataset.kind = slot.kind;
+  label.append(valueInput);
+  wrap.append(label);
+
+  const evLabel = document.createElement("label");
+  evLabel.textContent = ` ${slot.evidence} `;
+  const evInput = document.createElement("input");
+  if (slot.evidence === "license_no") {
+    evInput.type = "text";
+    evInput.placeholder = "NSW-EC-44109";
+  } else {
+    evInput.type = "file";
+    evInput.accept = slot.evidence === "cal_cert" ? ".pdf" : ".jpg,.jpeg,.png";
+  }
+  evInput.required = true;
+  evInput.dataset.role = "evidence";
+  evInput.dataset.test = slot.test;
+  evInput.dataset.evidence = slot.evidence;
+  evLabel.append(evInput);
+  wrap.append(evLabel);
+
+  return wrap;
+}
+
+function renderSlots() {
+  fieldsContainer.replaceChildren();
+  const list = SLOTS[assetSelect.value]?.[tradeSelect.value] ?? [];
+
+  if (list.length === 0) {
+    const note = document.createElement("p");
+    note.textContent = `No slots assigned to ${tradeSelect.value} on ${assetSelect.value}.`;
+    fieldsContainer.append(note);
+    return;
+  }
+
+  for (const slot of list) {
+    fieldsContainer.append(buildField(slot));
+  }
+}
+
+assetSelect.addEventListener("change", renderSlots);
+tradeSelect.addEventListener("change", renderSlots);
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const list = SLOTS[assetSelect.value]?.[tradeSelect.value] ?? [];
+  if (list.length === 0) {
+    statusEl.textContent = "Nothing to export for this asset and trade pair.";
+    return;
+  }
+
+  const entries = list.map((slot) => {
+    const valEl = fieldsContainer.querySelector(`[data-role="value"][data-test="${slot.test}"]`);
+    const evEl = fieldsContainer.querySelector(`[data-role="evidence"][data-test="${slot.test}"]`);
+
+    const value =
+      slot.kind === "boolean" ? valEl.value === "true" : Number(valEl.value);
+
+    const evidenceValue =
+      slot.evidence === "license_no"
+        ? evEl.value.trim()
+        : evEl.files?.[0]?.name ?? "";
+
+    return {
+      test: slot.test,
+      value,
+      [slot.evidence]: evidenceValue,
+    };
+  });
+
+  const payload = {
+    asset_tag: assetSelect.value,
+    contract_version: CONTRACT_VERSION,
+    mode: modeSelect.value,
+    submitted_by_trade: tradeSelect.value,
+    submitted_at: new Date().toISOString(),
+    submission_id: submissionIdInput.value.trim(),
+    entries,
+  };
+
+  const supersedes = supersedesInput.value.trim();
+  if (supersedes) {
+    payload.supersedes_submission_id = supersedes;
+  }
+
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "submission.json";
+  link.click();
+  URL.revokeObjectURL(url);
+
+  statusEl.textContent =
+    "Downloaded submission.json. Zip it with the selected files and upload.";
+});
+
+renderSlots();
