@@ -1,0 +1,4 @@
+PDU-B2_sub-001.zip
+├── submission.json      # Values + evidence filenames (no manual hashes needed)
+├── CAL-8821.pdf         # Referenced by "cal_cert": "CAL-8821.pdf"
+└── ir_pdu_b2.jpg        # Referenced by "photo": "ir_pdu_b2.jpg"
